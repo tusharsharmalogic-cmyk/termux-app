@@ -84,6 +84,33 @@ jobs:
             exit_on_error "Generate sha25sums failed for '$APK_VERSION_TAG' release."
           fi
 
+      - name: Sign APKs
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          KEY_ALIAS="$(keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass:env KEYSTORE_PASSWORD 2>/dev/null | grep PrivateKeyEntry | head -n 1 | cut -d, -f1)"
+          if [ -z "$KEY_ALIAS" ]; then
+            echo "Alias not found in keystore"
+            exit 1
+          fi
+          echo "Using alias: $KEY_ALIAS"
+          APKSIGNER="$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -n 1)"
+          for abi in universal arm64-v8a armeabi-v7a x86_64 x86; do
+            APK="$APK_DIR_PATH/${APK_BASENAME_PREFIX}_$abi.apk"
+            "$APKSIGNER" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD "$APK"
+            "$APKSIGNER" verify --print-certs "$APK" | head -n 3
+          done
+          (cd "$APK_DIR_PATH"; sha256sum \
+            "${APK_BASENAME_PREFIX}_universal.apk" \
+            "${APK_BASENAME_PREFIX}_arm64-v8a.apk" \
+            "${APK_BASENAME_PREFIX}_armeabi-v7a.apk" \
+            "${APK_BASENAME_PREFIX}_x86_64.apk" \
+            "${APK_BASENAME_PREFIX}_x86.apk" \
+            > "${APK_BASENAME_PREFIX}_sha256sums")
+          rm -f "$RUNNER_TEMP/release.jks"
+
       - name: Attach universal APK file
         uses: actions/upload-artifact@v6
         with:

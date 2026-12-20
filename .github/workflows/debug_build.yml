@@ -87,7 +87,7 @@ jobs:
 
       - name: Sign APKs
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           echo "b64 length: ${#KEYSTORE_BASE64}, password length: ${#KEYSTORE_PASSWORD}"

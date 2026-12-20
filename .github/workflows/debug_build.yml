@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - master
+  workflow_dispatch:
 
 jobs:
   build:
@@ -89,8 +90,12 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
+          echo "b64 length: ${#KEYSTORE_BASE64}, password length: ${#KEYSTORE_PASSWORD}"
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          KEY_ALIAS="$(keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass:env KEYSTORE_PASSWORD 2>/dev/null | grep PrivateKeyEntry | head -n 1 | cut -d, -f1)"
+          ls -l "$RUNNER_TEMP/release.jks"
+          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass:env KEYSTORE_PASSWORD > "$RUNNER_TEMP/list.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/list.txt"
+          KEY_ALIAS="$(grep -E 'PrivateKeyEntry|keyEntry' "$RUNNER_TEMP/list.txt" | head -n 1 | cut -d, -f1)"
           if [ -z "$KEY_ALIAS" ]; then
             echo "Alias not found in keystore"
             exit 1

@@ -709,35 +709,67 @@
         editor.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true }));
         editor.dispatchEvent(new Event('change', { bubbles: true }));
 
-        setTimeout(() => {
+        const inputScope = editor.closest('input-area-v2, .input-area-container, .input-area, form') || document;
+
+        function isVisibleEnabled(el) {
+            if (!el) return false;
+            if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        }
+
+        function findGeminiSendBtn() {
             const sendSelectors = [
                 'button.send-button',
                 'button[aria-label="Send message"]',
                 'button[aria-label="Send"]',
                 'button[aria-label*="Send" i]',
+                'button[aria-label*="Submit" i]',
+                'button.submit',
+                'button[type="submit"]',
                 'button[data-mat-icon-name="send"]',
                 'button[data-mat-icon-name="arrow_upward"]'
             ];
-            let sendBtn = null;
-            for (const sel of sendSelectors) {
-                const el = document.querySelector(sel);
-                if (el && !el.disabled && el.getAttribute('aria-disabled') !== 'true') {
-                    sendBtn = el;
-                    break;
+            for (const root of [inputScope, document]) {
+                for (const sel of sendSelectors) {
+                    const list = root.querySelectorAll(sel);
+                    for (const el of list) {
+                        if (isVisibleEnabled(el)) return el;
+                    }
+                }
+                const icons = root.querySelectorAll('mat-icon, span.material-symbols-outlined, span.google-symbols');
+                for (const ic of icons) {
+                    const name = (ic.getAttribute('data-mat-icon-name') || ic.getAttribute('fonticon') || ic.textContent || '').trim().toLowerCase();
+                    if (name === 'send' || name === 'arrow_upward') {
+                        const btn = ic.closest('button');
+                        if (isVisibleEnabled(btn)) return btn;
+                    }
                 }
             }
-            if (!sendBtn) {
-                const icon = document.querySelector('mat-icon[data-mat-icon-name="send"], mat-icon[fonticon="send"], mat-icon[data-mat-icon-name="arrow_upward"]');
-                const btn = icon ? icon.closest('button') : null;
-                if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
-                    sendBtn = btn;
-                }
-            }
+            return null;
+        }
 
+        let attempts = 0;
+        const pollTimer = setInterval(() => {
+            attempts++;
+            const sendBtn = findGeminiSendBtn();
             if (sendBtn) {
-                sendBtn.click();
-                console.log('✅ Gemini ko send kiya!');
-            } else {
+                clearInterval(pollTimer);
+                try {
+                    sendBtn.focus();
+                    sendBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+                    sendBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+                    sendBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+                    sendBtn.click();
+                    console.log('✅ Gemini ko send kiya!', sendBtn.className || sendBtn.getAttribute('aria-label'));
+                } catch (e) {
+                    sendBtn.click();
+                }
+                setTimeout(() => { isRunning = false; }, 3000);
+                return;
+            }
+            if (attempts >= 10) {
+                clearInterval(pollTimer);
                 try {
                     editor.focus();
                     const opts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
@@ -748,9 +780,9 @@
                 } catch (e) {
                     console.log('❌ Gemini send button + Enter dono fail');
                 }
+                setTimeout(() => { isRunning = false; }, 3000);
             }
-            setTimeout(() => { isRunning = false; }, 3000);
-        }, 1000);
+        }, 250);
     }
 
     // ── DeepSeek sender ───────────────────────────────────────────────────────
@@ -1187,6 +1219,7 @@
                 blocks = Array.from(preBlocks);
             } else {
                 let codeBlocks = el.querySelectorAll(
+                    'div.text-size-chat.overflow-auto, ' +
                     'code.text-size-code, ' +
                     'code[class*="whitespace-pre"], ' +
                     'code[class*="CodeContent"], ' +
@@ -1389,7 +1422,7 @@
         if (pres.length) return pres[pres.length - 1];
         if (IS_CHATGPT) {
             let codeContent = el.querySelectorAll(
-                'code.text-size-code, code[class*="whitespace-pre"], code[class*="CodeContent"], code[class*="language-"], [class*="InlineCodePane"] code'
+                'div.text-size-chat.overflow-auto, code.text-size-code, code[class*="whitespace-pre"], code[class*="CodeContent"], code[class*="language-"], [class*="InlineCodePane"] code'
             );
             if (!codeContent.length) codeContent = el.querySelectorAll('code');
             if (codeContent.length) return codeContent[codeContent.length - 1];
@@ -1499,8 +1532,9 @@
                 let codeEl = lastPre.querySelector('code');
                 preText = (codeEl ? codeEl.textContent : lastPre.innerText || lastPre.textContent).trim();
             } else {
-                // Structured code block (new ChatGPT renderer — uses div > code.text-size-code without <pre>)
+                // Structured code block (new ChatGPT renderer — uses div.text-size-chat.overflow-auto > code.text-size-code without <pre>)
                 let codeContent = el.querySelectorAll(
+                    'div.text-size-chat.overflow-auto, ' +
                     'code.text-size-code, ' +
                     'code[class*="whitespace-pre"], ' +
                     'code[class*="CodeContent"], ' +

@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Permission -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+
+    <!-- Application -->
+    <application>
+
+        <!-- Allow full-screen on tall (20:9) displays, no letterbox bars -->
+        <meta-data android:name="android.max_aspect" android:value="2.6" />
+
+        <!-- HolderService -->
+        <service android:name=".Service.HolderService"
+                 android:label="@string/app_name"
+                 android:icon="@drawable/ic_launcher">
+        </service>
+
+        <!-- BrowserActivity -->
+        <activity android:name=".Activity.BrowserActivity"
+                  android:exported="false"
+                  android:label="@string/app_name"
+                  android:launchMode="singleInstance"
+                  android:configChanges="orientation|keyboardHidden|screenSize"
+                  android:theme="@style/BrowserActivityTheme"
+                  android:windowSoftInputMode="adjustResize">
+            <meta-data android:name="android.app.searchable"
+                       android:resource="@xml/searchable">
+            </meta-data>
+        </activity>
+
+        <!-- ReadabilityActivity -->
+        <activity android:name=".Activity.ReadabilityActivity"
+                  android:label="@string/readability_label"
+                  android:theme="@style/ReadabilityActivityTheme">
+        </activity>
+
+        <!-- SettingActivity -->
+        <activity android:name=".Activity.SettingActivity"
+                  android:label="@string/setting_label"
+                  android:theme="@style/SettingActivityTheme">
+        </activity>
+
+        <!-- TokenActivity -->
+        <activity android:name=".Activity.TokenActivity"
+                  android:label="@string/token_label"
+                  android:theme="@style/TokenActivityTheme">
+        </activity>
+
+        <!-- SystemPromptActivity -->
+        <activity android:name=".Activity.SystemPromptActivity"
+                  android:label="@string/setting_title_system_prompt"
+                  android:theme="@style/SettingActivityTheme"
+                  android:windowSoftInputMode="adjustResize">
+        </activity>
+
+        <!-- UserScriptActivity (custom JavaScript) -->
+        <activity android:name=".Activity.UserScriptActivity"
+                  android:label="@string/user_script_label"
+                  android:theme="@style/SettingActivityTheme">
+        </activity>
+
+        <!-- UserScriptEditActivity -->
+        <activity android:name=".Activity.UserScriptEditActivity"
+                  android:label="@string/user_script_label"
+                  android:theme="@style/SettingActivityTheme"
+                  android:configChanges="orientation|screenSize|keyboardHidden"
+                  android:windowSoftInputMode="adjustResize">
+        </activity>
+
+        <activity android:name=".Activity.AgentCodeActivity"
+                  android:theme="@style/SettingActivityTheme"
+                  android:configChanges="orientation|screenSize|keyboardHidden"
+                  android:windowSoftInputMode="adjustResize">
+        </activity>
+
+        <!-- ClearActivity -->
+        <activity android:name=".Activity.ClearActivity"
+                  android:label="@string/clear_label"
+                  android:theme="@style/ClearActivityTheme">
+        </activity>
+
+        <!-- ClearService -->
+        <service android:name=".Service.ClearService"
+                 android:label="@string/app_name"
+                 android:icon="@drawable/ic_launcher">
+        </service>
+
+    </application>
+
+</manifest>

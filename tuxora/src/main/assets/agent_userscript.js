@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Termux AI Agent+ (DeepSeek + Claude + ChatGPT)
 // @namespace    termux-agent
-// @version      17.10
+// @version      17.12
 // @updateURL    https://raw.githubusercontent.com/tusharsharmalogic-cmyk/Ai-agent-script/main/script.js
 // @downloadURL  https://raw.githubusercontent.com/tusharsharmalogic-cmyk/Ai-agent-script/main/script.js
 // @match        *://chat.deepseek.com/*
@@ -619,70 +619,27 @@
     // ── Gemini sender ─────────────────────────────────────────────────────────
     // ── Gemini Quill editor insert (multi-line paste fix) ─────────────────────
     function insertTextIntoGemini(editor, text) {
+        // Native edit commands, line by line: Quill/Angular ko asli input jaisa dikhta hai.
+        // innerHTML use nahi kiya (Trusted Types wale page pe throw kar sakta hai).
         try {
             editor.focus();
-            let range = document.createRange();
+            const range = document.createRange();
             range.selectNodeContents(editor);
-            let sel = window.getSelection();
+            const sel = window.getSelection();
             sel.removeAllRanges();
             sel.addRange(range);
-            document.execCommand('delete', false, null);
-        } catch (e) {
-            console.warn('Gemini clear failed:', e);
-        }
+            if (editor.textContent) document.execCommand('delete', false, null);
 
-        // Method 1 (Primary): synthetic paste event with clipboardData
-        try {
-            let dt = new DataTransfer();
-            dt.setData('text/plain', text);
-            let pasteEv = new ClipboardEvent('paste', {
-                bubbles: true,
-                cancelable: true,
-                clipboardData: dt
+            text.replace(/\r\n?/g, '\n').split('\n').forEach((line, i) => {
+                if (i) document.execCommand('insertParagraph', false, null);
+                if (line) document.execCommand('insertText', false, line);
             });
-            editor.dispatchEvent(pasteEv);
-            if (editor.innerText.trim().length >= text.trim().length * 0.9) {
-                return true;
-            }
-        } catch (e) {
-            console.warn('Gemini paste method failed:', e);
-        }
 
-        // Method 2 (Fallback): build <p> per line for Quill
-        try {
-            editor.innerHTML = '';
-            editor.classList.remove('ql-blank');
-            let lines = text.split('\n');
-            for (let i = 0; i < lines.length; i++) {
-                let p = document.createElement('p');
-                if (lines[i].length === 0) {
-                    p.appendChild(document.createElement('br'));
-                } else {
-                    p.textContent = lines[i];
-                }
-                editor.appendChild(p);
-            }
-            // Move caret to end and nudge Quill/Angular with a native edit command
-            // so the Send button activates properly.
-            editor.focus();
-            let endRange = document.createRange();
-            endRange.selectNodeContents(editor);
-            endRange.collapse(false);
-            let endSel = window.getSelection();
-            endSel.removeAllRanges();
-            endSel.addRange(endRange);
-            document.execCommand('insertText', false, ' ');
-            document.execCommand('delete', false, null);
-
-            editor.dispatchEvent(new InputEvent('input', {
-                bubbles: true,
-                cancelable: true,
-                inputType: 'insertText'
-            }));
-            editor.dispatchEvent(new Event('change', { bubbles: true }));
-            return editor.innerText.trim().length > 0;
+            const got  = editor.textContent.replace(/\s/g, '').length;
+            const want = text.replace(/\s/g, '').length;
+            return got > 0 && got >= want * 0.9;
         } catch (e) {
-            console.error('Gemini fallback insert failed:', e);
+            console.error('Gemini insert failed:', e);
             return false;
         }
     }
@@ -714,6 +671,8 @@
         function isVisibleEnabled(el) {
             if (!el) return false;
             if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+            // "Send feedback" / "Stop" button ko galti se click na karein
+            if (/feedback|stop/i.test(el.getAttribute('aria-label') || '')) return false;
             const r = el.getBoundingClientRect();
             return r.width > 0 && r.height > 0;
         }
@@ -765,10 +724,13 @@
                 } catch (e) {
                     sendBtn.click();
                 }
-                setTimeout(() => { isRunning = false; }, 3000);
+                setTimeout(() => {
+                    if (editor.textContent.trim()) console.warn('⚠️ Gemini: click ke baad bhi text editor me hai');
+                    isRunning = false;
+                }, 3000);
                 return;
             }
-            if (attempts >= 10) {
+            if (attempts >= 40) {   // 10s tak wait
                 clearInterval(pollTimer);
                 try {
                     editor.focus();
@@ -1107,7 +1069,8 @@
                 // Older / fallback selectors
                 '[data-message-author-role="assistant"]',
                 'article[data-testid^="conversation-turn-"] [data-message-author-role]',
-                '[data-testid^="conversation-turn-"]'
+                '[data-testid^="conversation-turn-"]',
+            '[class*="--entity-prose-inset"]'
             ];
             for (let sel of sels) {
                 let n = document.querySelectorAll(sel).length;
@@ -1162,7 +1125,8 @@
                 '[data-message-author-role="assistant"]',
                 'article[data-testid^="conversation-turn-"] [data-message-author-role="assistant"]',
                 'div.agent-turn',
-                '[data-testid^="conversation-turn-"] .markdown'
+                '[data-testid^="conversation-turn-"] .markdown',
+            '[class*="--entity-prose-inset"]'
             ];
             for (let sel of sels) {
                 let msgs = document.querySelectorAll(sel);
@@ -1206,42 +1170,46 @@
         }
     }
 
+    // ── ChatGPT code blocks ───────────────────────────────────────────────────
+    // Class names pe depend nahi. Inline `code` ko kabhi command nahi maante.
+    function getChatGPTBlocks(el) {
+        const pres = el.querySelectorAll('pre');
+        if (pres.length) return Array.from(pres);
+        // Current DOM: code box me na <pre> hai na <code>; ye div sirf body hai (header alag)
+        const boxes = el.querySelectorAll('div.text-size-chat.overflow-auto');
+        if (boxes.length) return Array.from(boxes);
+        return Array.from(el.querySelectorAll('code')).filter(c => {
+            if (c.closest('p, td, th, h1, h2, h3, h4, h5, h6')) return false;
+            if (c.textContent.includes('\n') || c.querySelector('br')) return true;
+            return !c.parentElement.matches('li, strong, em, a, blockquote');
+        });
+    }
+
+    // Sirf code ka text (header / "Copy code" nahi). <br> ko newline banata hai.
+    function getChatGPTCodeText(block) {
+        const root = block.querySelector('.cm-content') || block.querySelector('code') || block;
+        const walk = n => n.nodeType === 3 ? n.nodeValue
+            : n.nodeName === 'BR' ? '\n'
+            : Array.from(n.childNodes).map(walk).join('')
+              + (/^(DIV|P|LI|TR)$/.test(n.nodeName) && !n.textContent.endsWith('\n') ? '\n' : '');
+        return walk(root).trim();
+    }
+
     function extractAction(el) {
         let blocks = [];
         let pres = el.querySelectorAll('pre');
-        if (pres.length) {
+        if (IS_CHATGPT) {
+            blocks = getChatGPTBlocks(el);
+        } else if (pres.length) {
             blocks = Array.from(pres);
-        } else if (IS_CHATGPT) {
-            // Confirmed 2024-11 DOM: <pre><code> still works for most code blocks,
-            // but ChatGPT also renders some via CodeContent/InlineCodePane.
-            let preBlocks = el.querySelectorAll('pre');
-            if (preBlocks.length) {
-                blocks = Array.from(preBlocks);
-            } else {
-                let codeBlocks = el.querySelectorAll(
-                    'div.text-size-chat.overflow-auto, ' +
-                    'code.text-size-code, ' +
-                    'code[class*="whitespace-pre"], ' +
-                    'code[class*="CodeContent"], ' +
-                    '[class*="InlineCodePane"] code, ' +
-                    'code[class*="language-"]'
-                );
-                if (!codeBlocks.length) {
-                    codeBlocks = el.querySelectorAll('code');
-                }
-                if (codeBlocks.length) {
-                    blocks = Array.from(codeBlocks);
-                } else {
-                    blocks = Array.from(el.querySelectorAll('p[data-start], p'));
-                }
-            }
         } else if (IS_GEMINI) {
             blocks = Array.from(el.querySelectorAll('p[data-path-to-node], code, p'));
         }
 
         for (let i = blocks.length - 1; i >= 0; i--) {
             let codeEl = blocks[i].querySelector('code');
-            let text = (codeEl ? codeEl.textContent : blocks[i].innerText || blocks[i].textContent).trim();
+            let text = IS_CHATGPT ? getChatGPTCodeText(blocks[i])
+                : (codeEl ? codeEl.textContent : blocks[i].innerText || blocks[i].textContent).trim();
             if (!text) continue;
 
             text = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -1402,7 +1370,8 @@
                 '[data-message-author-role="assistant"]',
                 'article[data-testid^="conversation-turn-"] [data-message-author-role="assistant"]',
                 'div.agent-turn',
-                '[data-testid^="conversation-turn-"] .markdown'
+                '[data-testid^="conversation-turn-"] .markdown',
+            '[class*="--entity-prose-inset"]'
             ];
             for (const sel of sels) {
                 const msgs = document.querySelectorAll(sel);
@@ -1421,11 +1390,8 @@
         const pres = el.querySelectorAll('pre');
         if (pres.length) return pres[pres.length - 1];
         if (IS_CHATGPT) {
-            let codeContent = el.querySelectorAll(
-                'div.text-size-chat.overflow-auto, code.text-size-code, code[class*="whitespace-pre"], code[class*="CodeContent"], code[class*="language-"], [class*="InlineCodePane"] code'
-            );
-            if (!codeContent.length) codeContent = el.querySelectorAll('code');
-            if (codeContent.length) return codeContent[codeContent.length - 1];
+            const blocks = getChatGPTBlocks(el);
+            if (blocks.length) return blocks[blocks.length - 1];
         } else if (IS_GEMINI) {
             const codeBlocks = el.querySelectorAll('code, p[data-path-to-node]');
             if (codeBlocks.length) return codeBlocks[codeBlocks.length - 1];
@@ -1446,7 +1412,8 @@
 
         // DeepSeek wraps code in .md-code-block; Gemini wraps in <code-block> / .code-block.
         // Poora wrapper hide karo taaki outer dark container/header ka khali box na bache.
-        const block = preEl.closest('.md-code-block')
+        const block = (IS_CHATGPT && preEl.closest('.contain-inline-size'))
+                   || preEl.closest('.md-code-block')
                    || preEl.closest('code-block')
                    || preEl.closest('.code-block')
                    || preEl;
@@ -1519,41 +1486,15 @@
         let pres = el.querySelectorAll('pre');
         let lastPre, preText;
 
-        if (pres.length) {
+        if (IS_CHATGPT) {
+            const blocks = getChatGPTBlocks(el);
+            if (!blocks.length) return;
+            lastPre = blocks[blocks.length - 1];
+            preText = getChatGPTCodeText(lastPre);
+        } else if (pres.length) {
             lastPre = pres[pres.length - 1];
             let codeEl = lastPre.querySelector('code');
             preText = (codeEl ? codeEl.textContent : lastPre.innerText).trim();
-        } else if (IS_CHATGPT) {
-            // Confirmed 2024-11 DOM: code blocks still use <pre><code>,
-            // but ChatGPT also renders some blocks as CodeContent/InlineCodePane.
-            let chatgptBlocks = el.querySelectorAll('pre');
-            if (chatgptBlocks.length) {
-                lastPre = chatgptBlocks[chatgptBlocks.length - 1];
-                let codeEl = lastPre.querySelector('code');
-                preText = (codeEl ? codeEl.textContent : lastPre.innerText || lastPre.textContent).trim();
-            } else {
-                // Structured code block (new ChatGPT renderer — uses div.text-size-chat.overflow-auto > code.text-size-code without <pre>)
-                let codeContent = el.querySelectorAll(
-                    'div.text-size-chat.overflow-auto, ' +
-                    'code.text-size-code, ' +
-                    'code[class*="whitespace-pre"], ' +
-                    'code[class*="CodeContent"], ' +
-                    'code[class*="language-"], ' +
-                    '[class*="InlineCodePane"] code'
-                );
-                if (!codeContent.length) {
-                    codeContent = el.querySelectorAll('code');
-                }
-                if (codeContent.length) {
-                    lastPre = codeContent[codeContent.length - 1];
-                    preText = (lastPre.textContent || lastPre.innerText).trim();
-                } else {
-                    let paras = el.querySelectorAll('p[data-start], p');
-                    if (!paras.length) return;
-                    lastPre = paras[paras.length - 1];
-                    preText = (lastPre.textContent || lastPre.innerText).trim();
-                }
-            }
         } else if (IS_GEMINI) {
             let codeBlocks = el.querySelectorAll('code, p[data-path-to-node]');
             if (!codeBlocks.length) return;
@@ -1645,6 +1586,6 @@
         if (action.type === 'pdf')    pdfCreate(action.spec);
     }, 600);
 
-    console.log(`✅ Termux Agent v17.10 loaded on ${IS_CLAUDE ? 'Claude.ai' : IS_GEMINI ? 'Gemini' : IS_CHATGPT ? 'ChatGPT' : 'DeepSeek'}`);
+    console.log(`✅ Termux Agent v17.12 loaded on ${IS_CLAUDE ? 'Claude.ai' : IS_GEMINI ? 'Gemini' : IS_CHATGPT ? 'ChatGPT' : 'DeepSeek'}`);
 
 })();

@@ -617,6 +617,64 @@
     }
 
     // ── Gemini sender ─────────────────────────────────────────────────────────
+    // ── Gemini Quill editor insert (multi-line paste fix) ─────────────────────
+    function insertTextIntoGemini(editor, text) {
+        try {
+            editor.focus();
+            let range = document.createRange();
+            range.selectNodeContents(editor);
+            let sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            document.execCommand('delete', false, null);
+        } catch (e) {
+            console.warn('Gemini clear failed:', e);
+        }
+
+        // Method 1 (Primary): synthetic paste event with clipboardData
+        try {
+            let dt = new DataTransfer();
+            dt.setData('text/plain', text);
+            let pasteEv = new ClipboardEvent('paste', {
+                bubbles: true,
+                cancelable: true,
+                clipboardData: dt
+            });
+            editor.dispatchEvent(pasteEv);
+            if (editor.innerText.trim().length >= text.trim().length * 0.9) {
+                return true;
+            }
+        } catch (e) {
+            console.warn('Gemini paste method failed:', e);
+        }
+
+        // Method 2 (Fallback): build <p> per line for Quill
+        try {
+            editor.innerHTML = '';
+            editor.classList.remove('ql-blank');
+            let lines = text.split('\n');
+            for (let i = 0; i < lines.length; i++) {
+                let p = document.createElement('p');
+                if (lines[i].length === 0) {
+                    p.appendChild(document.createElement('br'));
+                } else {
+                    p.textContent = lines[i];
+                }
+                editor.appendChild(p);
+            }
+            editor.dispatchEvent(new InputEvent('input', {
+                bubbles: true,
+                cancelable: true,
+                inputType: 'insertFromPaste'
+            }));
+            editor.dispatchEvent(new Event('change', { bubbles: true }));
+            return editor.innerText.trim().length > 0;
+        } catch (e) {
+            console.error('Gemini fallback insert failed:', e);
+            return false;
+        }
+    }
+
     function sendToGemini(output) {
         let editor = document.querySelector('rich-textarea div[contenteditable="true"]')
                   || document.querySelector('.ql-editor[contenteditable="true"]')
@@ -629,7 +687,7 @@
             return;
         }
 
-        let success = insertTextIntoEditor(editor, output);
+        let success = insertTextIntoGemini(editor, output);
         if (!success) {
             console.error('❌ Gemini editor mein text insert nahi hua');
             isRunning = false;

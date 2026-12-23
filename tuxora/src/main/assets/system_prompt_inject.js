@@ -31,6 +31,64 @@ function (p) {
         }
     }
 
+    // ── Gemini Quill editor insert (multi-line paste fix) ────────────────────
+    function insertGeminiText(editor, text) {
+        try {
+            editor.focus();
+            var range = document.createRange();
+            range.selectNodeContents(editor);
+            var sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            document.execCommand('delete', false, null);
+        } catch (e) {
+            console.warn('Gemini clear failed:', e);
+        }
+
+        // Method 1 (Primary): synthetic paste event with clipboardData
+        try {
+            var dt = new DataTransfer();
+            dt.setData('text/plain', text);
+            var pasteEv = new ClipboardEvent('paste', {
+                bubbles: true,
+                cancelable: true,
+                clipboardData: dt
+            });
+            editor.dispatchEvent(pasteEv);
+            if (editor.innerText.trim().length >= text.trim().length * 0.9) {
+                return true;
+            }
+        } catch (e) {
+            console.warn('Gemini paste method failed:', e);
+        }
+
+        // Method 2 (Fallback): build <p> per line for Quill
+        try {
+            editor.innerHTML = '';
+            editor.classList.remove('ql-blank');
+            var lines = text.split('\n');
+            for (var i = 0; i < lines.length; i++) {
+                var p = document.createElement('p');
+                if (lines[i].length === 0) {
+                    p.appendChild(document.createElement('br'));
+                } else {
+                    p.textContent = lines[i];
+                }
+                editor.appendChild(p);
+            }
+            editor.dispatchEvent(new InputEvent('input', {
+                bubbles: true,
+                cancelable: true,
+                inputType: 'insertFromPaste'
+            }));
+            editor.dispatchEvent(new Event('change', { bubbles: true }));
+            return editor.innerText.trim().length > 0;
+        } catch (e) {
+            console.error('Gemini fallback insert failed:', e);
+            return false;
+        }
+    }
+
     // ── Claude ──
     if (IS_CLAUDE) {
         var ce = document.querySelector('.ProseMirror');
@@ -51,7 +109,7 @@ function (p) {
               || document.querySelector('div[contenteditable="true"][role="textbox"]')
               || document.querySelector('div[contenteditable="true"]');
         if (!ge) { return 'noinput'; }
-        if (!insertText(ge, p)) { return 'noinput'; }
+        if (!insertGeminiText(ge, p)) { return 'noinput'; }
         ge.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true }));
         ge.dispatchEvent(new Event('change', { bubbles: true }));
         setTimeout(function () {

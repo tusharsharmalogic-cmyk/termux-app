@@ -62,6 +62,11 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
                 extraKeysStyle = TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_STYLE;
             }
 
+            // TUXORA key: aakhri row ke end me, custom extra-keys ho tab bhi
+            String trimmed = extrakeys.trim();
+            if (trimmed.endsWith("]]") && !trimmed.contains("TUXORA"))
+                extrakeys = trimmed.substring(0, trimmed.length() - 2) + ",{key: 'TUXORA', display: 'tuxora'}]]";
+
             mExtraKeysInfo = new ExtraKeysInfo(extrakeys, extraKeysStyle, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
         } catch (JSONException e) {
             Logger.showToast(mActivity, "Could not load and set the \"" + TermuxPropertyConstants.KEY_EXTRA_KEYS + "\" property from the properties file: " + e.toString(), true);
@@ -84,7 +89,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
     @SuppressLint("RtlHardcoded")
     @Override
     public void onTerminalExtraKeyButtonClick(View view, String key, boolean ctrlDown, boolean altDown, boolean shiftDown, boolean fnDown) {
-        if ("KEYBOARD".equals(key)) {
+        if ("TUXORA".equals(key)) {
+            mActivity.startActivity(new android.content.Intent(mActivity, io.github.mthli.Ninja.Activity.BrowserActivity.class));
+        } else if ("KEYBOARD".equals(key)) {
             if(mTermuxTerminalViewClient != null)
                 mTermuxTerminalViewClient.onToggleSoftKeyboardRequest();
         } else if ("DRAWER".equals(key)) {

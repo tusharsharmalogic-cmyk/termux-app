@@ -46,7 +46,7 @@
         if (!meta || meta.id !== run.id) {
             if (Date.now() - run.startedAt > 20000) {
                 snap.done = true; snap.running = false;
-                snap.final_output = '❌ Termux ne 20s me respond nahi kiya. Check: Termux installed, allow-external-apps=true, python+flask installed, storage permission.';
+                snap.final_output = '❌ Termux ne 20s me respond nahi kiya. Check: python aur flask installed (pkg install python && pip install flask), storage permission.';
             } else {
                 snap.elapsed = (Date.now() - run.startedAt) / 1000;
             }

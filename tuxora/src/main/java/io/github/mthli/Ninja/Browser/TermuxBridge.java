@@ -1,26 +1,32 @@
 package io.github.mthli.Ninja.Browser;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.preference.PreferenceManager;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
+
+import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment;
 
 import io.github.mthli.Ninja.R;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+
+import org.json.JSONObject;
 
 /**
  * JS bridge: lets the AI chat pages (userscript) run Termux actions
  * without a Flask server.
  *
- * browser JS -> TermuxBridge.request() -> Termux RUN_COMMAND intent
+ * browser JS -> TermuxBridge.request() -> child process (app ke andar hi)
  *            -> python agent_cli.py -> agent.py (in-process)
  *            -> result files in SHARED_DIR -> browser JS reads them back.
  */
@@ -29,8 +35,8 @@ public class TermuxBridge {
 
     // Folder shared between Ninja and Termux (needs termux-setup-storage).
     private static final String SHARED_DIR = "/sdcard/.termux_agent";
-    private static final String CLI_PATH   = "/sdcard/Ai_Agent/agent_cli.py";
-    private static final String TERMUX_PY  = "/data/data/com.termux/files/usr/bin/python";
+    private static final String USER_CLI   = "/sdcard/Ai_Agent/agent_cli.py";
+    private static final String TERMUX_PREFIX = "/data/data/com.termux/files/usr";
     private static final String TERMUX_HOME = "/data/data/com.termux/files/home";
 
     // Only these sites may use the bridge (a random website must NEVER reach Termux).
@@ -129,20 +135,71 @@ public class TermuxBridge {
         }
 
         try {
-            Intent i = new Intent();
-            i.setClassName("com.termux", "com.termux.app.RunCommandService");
-            i.setAction("com.termux.RUN_COMMAND");
-            i.putExtra("com.termux.RUN_COMMAND_PATH", TERMUX_PY);
-            i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{CLI_PATH, endpoint, id});
-            i.putExtra("com.termux.RUN_COMMAND_WORKDIR", TERMUX_HOME);
-            i.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
-            context.startService(i);
+            startAgent(endpoint, id);
             return "ok";
-        } catch (SecurityException se) {
-            return "error: RUN_COMMAND permission denied. Termux me allow-external-apps=true set karo.";
         } catch (Exception e) {
             return "error: " + e.getMessage();
         }
+    }
+
+    /** Runs agent_cli.py directly as a child of this app (no RUN_COMMAND intent). */
+    private void startAgent(String endpoint, final String id) throws Exception {
+        File python = new File(TERMUX_PREFIX, "bin/python");
+        if (!python.exists()) throw new Exception("Python nahi mila. Termux me chalao: pkg install python && pip install flask");
+
+        // User ki apni copy ho to wahi chalegi, warna APK wali
+        File cli = new File(USER_CLI);
+        if (!cli.exists()) cli = new File(installBundledAgent(), "agent_cli.py");
+
+        ProcessBuilder pb = new ProcessBuilder(python.getPath(), cli.getPath(), endpoint, id);
+        Map<String, String> env = pb.environment();
+        env.putAll(new TermuxShellEnvironment().getEnvironment(context, false));
+        File exec = new File(TERMUX_PREFIX, "lib/libtermux-exec.so");
+        if (exec.exists()) env.put("LD_PRELOAD", exec.getPath());
+        pb.directory(new File(TERMUX_HOME));
+        pb.redirectErrorStream(true);
+        final Process process = pb.start();
+
+        // Output padhte rehna zaroori hai; crash ho to error browser tak pahunchao
+        new Thread(() -> {
+            String tail = "";
+            try (InputStream in = process.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    tail += new String(buf, 0, n, "UTF-8");
+                    if (tail.length() > 2000) tail = tail.substring(tail.length() - 2000);
+                }
+                File res = sharedFile("res_" + id + ".json");
+                if (process.waitFor() != 0 && !res.exists()) {
+                    String json = new JSONObject().put("status", "error").put("output", "agent crash: " + tail).toString();
+                    try (FileOutputStream out = new FileOutputStream(res)) {
+                        out.write(json.getBytes("UTF-8"));
+                    }
+                }
+            } catch (Exception e) {
+                Log.e("TermuxBridge", "agent failed", e);
+            }
+        }).start();
+    }
+
+    /** assets/agent -> ~/.tuxora/agent, har APK update par dobara copy. */
+    private synchronized File installBundledAgent() throws Exception {
+        File dir = new File(TERMUX_HOME, ".tuxora/agent");
+        long updated = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).lastUpdateTime;
+        File marker = new File(dir, ".v" + updated);
+        if (marker.exists()) return dir;
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new Exception("agent folder nahi ban paya");
+        for (String name : new String[]{"agent.py", "agent_cli.py", "pdf_engine.py"}) {
+            try (InputStream in = context.getAssets().open("agent/" + name);
+                 FileOutputStream out = new FileOutputStream(new File(dir, name))) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            }
+        }
+        marker.createNewFile();
+        return dir;
     }
 
     /** Reads a small result file (res_<id>.json or run.meta). Returns "" if missing. */

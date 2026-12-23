@@ -68,13 +68,6 @@
                     android:choiceMode="singleChoice"
                     android:longClickable="true" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/ai_button"
-                    style="?android:attr/buttonBarButtonStyle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="AI" />
-
                 <LinearLayout
                     style="?android:attr/buttonBarStyle"
                     android:layout_width="match_parent"

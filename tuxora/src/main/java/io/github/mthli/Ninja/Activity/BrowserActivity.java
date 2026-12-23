@@ -1821,6 +1821,8 @@ public class BrowserActivity extends Activity implements BrowserController {
         }
         final String splitItem = isSplit() ? "Close split screen" : "Split screen";
         final String siteItem = "Site settings";
+        final String termuxItem = "Termux";
+        stringList.add(Math.max(0, stringList.size() - 1), termuxItem);
         stringList.add(Math.max(0, stringList.size() - 1), splitItem);
         if (currentAlbumController instanceof NinjaWebView) {
             stringList.add(Math.max(0, stringList.size() - 1), siteItem);
@@ -1966,6 +1968,9 @@ public class BrowserActivity extends Activity implements BrowserController {
                     gridView.startEditMode();
                 } else if (s.equals(splitItem)) {
                     if (isSplit()) closeSplit(); else openSplit(null);
+                } else if (s.equals(termuxItem)) { // Terminal par wapas
+                    startActivity(new Intent().setClassName(BrowserActivity.this, "com.termux.app.TermuxActivity")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 } else if (s.equals(siteItem)) {
                     showSiteSettings();
                 } else if (s.equals(spItem)) { // Paste system prompt

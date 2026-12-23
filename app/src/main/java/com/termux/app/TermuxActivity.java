@@ -250,12 +250,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         setNewSessionButtonView();
 
         setToggleKeyboardView();
-
-        findViewById(R.id.ai_button).setOnClickListener(v -> {
-            getDrawer().closeDrawers();
-            startActivity(new Intent(this, io.github.mthli.Ninja.Activity.BrowserActivity.class));
-        });
-
         registerForContextMenu(mTerminalView);
 
         FileReceiverActivity.updateFileReceiverActivityComponentsState(this);

@@ -662,10 +662,22 @@
                 }
                 editor.appendChild(p);
             }
+            // Move caret to end and nudge Quill/Angular with a native edit command
+            // so the Send button activates properly.
+            editor.focus();
+            let endRange = document.createRange();
+            endRange.selectNodeContents(editor);
+            endRange.collapse(false);
+            let endSel = window.getSelection();
+            endSel.removeAllRanges();
+            endSel.addRange(endRange);
+            document.execCommand('insertText', false, ' ');
+            document.execCommand('delete', false, null);
+
             editor.dispatchEvent(new InputEvent('input', {
                 bubbles: true,
                 cancelable: true,
-                inputType: 'insertFromPaste'
+                inputType: 'insertText'
             }));
             editor.dispatchEvent(new Event('change', { bubbles: true }));
             return editor.innerText.trim().length > 0;
@@ -698,19 +710,43 @@
         editor.dispatchEvent(new Event('change', { bubbles: true }));
 
         setTimeout(() => {
-            let sendBtn = document.querySelector('button[aria-label="Send message"]');
-            if (sendBtn && !sendBtn.disabled) {
+            const sendSelectors = [
+                'button.send-button',
+                'button[aria-label="Send message"]',
+                'button[aria-label="Send"]',
+                'button[aria-label*="Send" i]',
+                'button[data-mat-icon-name="send"]',
+                'button[data-mat-icon-name="arrow_upward"]'
+            ];
+            let sendBtn = null;
+            for (const sel of sendSelectors) {
+                const el = document.querySelector(sel);
+                if (el && !el.disabled && el.getAttribute('aria-disabled') !== 'true') {
+                    sendBtn = el;
+                    break;
+                }
+            }
+            if (!sendBtn) {
+                const icon = document.querySelector('mat-icon[data-mat-icon-name="send"], mat-icon[fonticon="send"], mat-icon[data-mat-icon-name="arrow_upward"]');
+                const btn = icon ? icon.closest('button') : null;
+                if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+                    sendBtn = btn;
+                }
+            }
+
+            if (sendBtn) {
                 sendBtn.click();
                 console.log('✅ Gemini ko send kiya!');
             } else {
-                let fallback = document.querySelector('button[data-mat-icon-name="arrow_upward"]')
-                            || document.querySelector('button mat-icon[data-mat-icon-name="arrow_upward"]')?.closest('button');
-                if (fallback) {
-                    fallback.click();
-                    console.log('✅ Gemini fallback send kiya!');
-                } else {
-                    console.log('❌ Gemini send button nahi mila');
-                    sendToAI('❌ Gemini send button nahi mila.');
+                try {
+                    editor.focus();
+                    const opts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+                    editor.dispatchEvent(new KeyboardEvent('keydown', opts));
+                    editor.dispatchEvent(new KeyboardEvent('keypress', opts));
+                    editor.dispatchEvent(new KeyboardEvent('keyup', opts));
+                    console.log('⚠️ Gemini send button nahi mila — Enter fallback try kiya');
+                } catch (e) {
+                    console.log('❌ Gemini send button + Enter dono fail');
                 }
             }
             setTimeout(() => { isRunning = false; }, 3000);
@@ -1151,11 +1187,15 @@
                 blocks = Array.from(preBlocks);
             } else {
                 let codeBlocks = el.querySelectorAll(
+                    'code.text-size-code, ' +
+                    'code[class*="whitespace-pre"], ' +
                     'code[class*="CodeContent"], ' +
                     '[class*="InlineCodePane"] code, ' +
-                    'code[class*="language-"], ' +
-                    'code'
+                    'code[class*="language-"]'
                 );
+                if (!codeBlocks.length) {
+                    codeBlocks = el.querySelectorAll('code');
+                }
                 if (codeBlocks.length) {
                     blocks = Array.from(codeBlocks);
                 } else {
@@ -1280,6 +1320,86 @@
         return el && el.getAttribute(EXEC_ATTR) === '1';
     }
 
+    // ── Persisted executed fingerprints (survives page refresh) ───────────────
+    const PERSISTED_FPS_KEY = 'termux_agent_executed_fps';
+    const PERSISTED_FPS_MAX = 150;
+
+    function loadPersistedFps() {
+        try {
+            const raw = localStorage.getItem(PERSISTED_FPS_KEY);
+            if (!raw) return new Set();
+            const arr = JSON.parse(raw);
+            return Array.isArray(arr) ? new Set(arr) : new Set();
+        } catch (e) {
+            return new Set();
+        }
+    }
+
+    const persistedFps = loadPersistedFps();
+
+    function makePersistedKey(fp) {
+        return location.pathname + '::' + fp;
+    }
+
+    function savePersistedFp(key) {
+        try {
+            persistedFps.add(key);
+            let arr = Array.from(persistedFps);
+            if (arr.length > PERSISTED_FPS_MAX) {
+                arr = arr.slice(arr.length - PERSISTED_FPS_MAX);
+                persistedFps.clear();
+                for (const item of arr) persistedFps.add(item);
+            }
+            localStorage.setItem(PERSISTED_FPS_KEY, JSON.stringify(arr));
+        } catch (e) {
+            // ignore storage errors
+        }
+    }
+
+    function getAllAIMessages() {
+        if (IS_CLAUDE) {
+            for (const sel of ['[data-testid="assistant-message"]', '.font-claude-message', '.group.relative.relative']) {
+                const msgs = document.querySelectorAll(sel);
+                if (msgs.length) return Array.from(msgs);
+            }
+            return [];
+        } else if (IS_CHATGPT) {
+            const sels = [
+                '[class*="MarkdownRoot"]',
+                '[data-message-author-role="assistant"]',
+                'article[data-testid^="conversation-turn-"] [data-message-author-role="assistant"]',
+                'div.agent-turn',
+                '[data-testid^="conversation-turn-"] .markdown'
+            ];
+            for (const sel of sels) {
+                const msgs = document.querySelectorAll(sel);
+                if (msgs.length) return Array.from(msgs);
+            }
+            return [];
+        } else if (IS_GEMINI) {
+            const containers = document.querySelectorAll('model-response');
+            return containers.length ? Array.from(containers) : [];
+        } else {
+            return Array.from(document.querySelectorAll('.ds-markdown.ds-assistant-message-main-content'));
+        }
+    }
+
+    function findPrimaryCodeBlock(el) {
+        const pres = el.querySelectorAll('pre');
+        if (pres.length) return pres[pres.length - 1];
+        if (IS_CHATGPT) {
+            let codeContent = el.querySelectorAll(
+                'code.text-size-code, code[class*="whitespace-pre"], code[class*="CodeContent"], code[class*="language-"], [class*="InlineCodePane"] code'
+            );
+            if (!codeContent.length) codeContent = el.querySelectorAll('code');
+            if (codeContent.length) return codeContent[codeContent.length - 1];
+        } else if (IS_GEMINI) {
+            const codeBlocks = el.querySelectorAll('code, p[data-path-to-node]');
+            if (codeBlocks.length) return codeBlocks[codeBlocks.length - 1];
+        }
+        return null;
+    }
+
     // ── Collapse executed code block (with manual expand toggle) ─────────────
     function collapseCodeBlock(preEl) {
         if (!preEl) return;
@@ -1291,18 +1411,21 @@
         if (preEl.dataset.termuxCollapsed === '1') return;
         preEl.dataset.termuxCollapsed = '1';
 
-        // DeepSeek wraps code in .md-code-block (header + content + pre).
-        // Poora wrapper hide karo taaki header/content ka khali space na bache.
-        // Baaki sites (Claude/ChatGPT/Gemini) me sirf <pre> hide hota hai.
-        const block = preEl.closest('.md-code-block') || preEl;
+        // DeepSeek wraps code in .md-code-block; Gemini wraps in <code-block> / .code-block.
+        // Poora wrapper hide karo taaki outer dark container/header ka khali box na bache.
+        const block = preEl.closest('.md-code-block')
+                   || preEl.closest('code-block')
+                   || preEl.closest('.code-block')
+                   || preEl;
 
+        if (!block.parentNode) return;
         block.style.display = 'none';
 
         // Small toggle bar placed right where the block was
         const bar = document.createElement('div');
         bar.dataset.termuxToggle = '1';
         bar.textContent = '▶ Code collapsed — click to expand';
-        bar.style.cssText = 'cursor:pointer;font-family:monospace;font-size:12px;color:#9aa0a6;background:#2a2a3a;border:1px solid #444;border-radius:6px;padding:6px 10px;margin:6px 0;user-select:none;';
+        bar.style.cssText = 'cursor:pointer;font-family:monospace;font-size:12px;color:#9aa0a6;background:#2a2a3a;border:1px solid #444;border-radius:8px;padding:7px 12px;margin:6px 0;user-select:none;display:block;width:100%;box-sizing:border-box;';
         bar.addEventListener('click', function () {
             const hidden = block.style.display === 'none';
             block.style.display = hidden ? '' : 'none';
@@ -1313,6 +1436,33 @@
 
         block.parentNode.insertBefore(bar, block);
     }
+
+    // ── Periodic auto-collapse sweep for historical / refreshed messages ──────
+    setInterval(() => {
+        const msgs = getAllAIMessages();
+        if (!msgs.length) return;
+        const lastIdx = msgs.length - 1;
+        for (let i = 0; i < msgs.length; i++) {
+            const msgEl = msgs[i];
+            const action = extractAction(msgEl);
+            if (!action) continue;
+            const codeEl = findPrimaryCodeBlock(msgEl);
+            if (!codeEl) continue;
+            const targetPre = (codeEl.tagName !== 'PRE' && codeEl.closest('pre')) || codeEl;
+            if (targetPre.dataset.termuxCollapsed === '1') continue;
+
+            if (i < lastIdx) {
+                markExecuted(targetPre);
+                collapseCodeBlock(targetPre);
+            } else {
+                const pKey = makePersistedKey(action.fp);
+                if (persistedFps.has(pKey)) {
+                    markExecuted(targetPre);
+                    collapseCodeBlock(targetPre);
+                }
+            }
+        }
+    }, 1500);
 
     // ── Main Loop ─────────────────────────────────────────────────────────────
     setInterval(() => {
@@ -1349,13 +1499,17 @@
                 let codeEl = lastPre.querySelector('code');
                 preText = (codeEl ? codeEl.textContent : lastPre.innerText || lastPre.textContent).trim();
             } else {
-                // Structured code block (new ChatGPT renderer)
+                // Structured code block (new ChatGPT renderer — uses div > code.text-size-code without <pre>)
                 let codeContent = el.querySelectorAll(
+                    'code.text-size-code, ' +
+                    'code[class*="whitespace-pre"], ' +
                     'code[class*="CodeContent"], ' +
                     'code[class*="language-"], ' +
-                    '[class*="InlineCodePane"] code, ' +
-                    'code'
+                    '[class*="InlineCodePane"] code'
                 );
+                if (!codeContent.length) {
+                    codeContent = el.querySelectorAll('code');
+                }
                 if (codeContent.length) {
                     lastPre = codeContent[codeContent.length - 1];
                     preText = (lastPre.textContent || lastPre.innerText).trim();
@@ -1400,6 +1554,15 @@
         if (processedFps.has(scopedFp)) return;
         processedFps.add(scopedFp);
 
+        const persistedKey = makePersistedKey(action.fp);
+        if (persistedFps.has(persistedKey)) {
+            markExecuted(lastPre);
+            collapseCodeBlock(lastPre);
+            stableCount  = 0;
+            lastTextSeen = '';
+            return;
+        }
+
         // ── Pause gate: user ne 3-dot menu se "Pause agent" kiya hai? ──────
         // Synchronous bridge call (SharedPreferences read), instant.
         // Paused ho to block ko consumed mark karo taaki resume pe stale
@@ -1413,6 +1576,7 @@
 
         if (agentPaused) {
             markExecuted(lastPre);
+            savePersistedFp(persistedKey);
             stableCount  = 0;
             lastTextSeen = '';
             console.log(`⏸ [msg:${msgCount}] Agent paused — skipped ${action.type}`);
@@ -1420,6 +1584,7 @@
         }
 
         markExecuted(lastPre);
+        savePersistedFp(persistedKey);
         collapseCodeBlock(lastPre);
 
         stableCount  = 0;

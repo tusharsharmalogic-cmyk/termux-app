@@ -11,9 +11,6 @@
     <!-- Application -->
     <application>
 
-        <!-- Allow full-screen on tall (20:9) displays, no letterbox bars -->
-        <meta-data android:name="android.max_aspect" android:value="2.6" />
-
         <!-- HolderService -->
         <service android:name=".Service.HolderService"
                  android:label="@string/app_name"

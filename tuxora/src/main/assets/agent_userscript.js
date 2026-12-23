@@ -33,6 +33,7 @@
     let termOverlay    = null;   // live terminal box (shown after 10s)
     let termShownAt    = 0;
     let lastTermChunk  = '';
+    let pendingKillReason = '';  // AI ko batane ke liye ki user ne kyu kill kiya
 
     const valueSetter = Object.getOwnPropertyDescriptor(
         HTMLTextAreaElement.prototype, 'value'
@@ -266,7 +267,8 @@
             font-weight: bold;
             cursor: pointer;
         `;
-        killBtn.onclick = killRunningCommand;
+        // onclick me MouseEvent pass hota hai — use ignore karo, pehle reason poochho
+        killBtn.onclick = function () { killRunningCommand(false); };
 
         footer.appendChild(killBtn);
         box.appendChild(hdr);
@@ -317,7 +319,124 @@
         lastTermChunk = '';
     }
 
-    function killRunningCommand() {
+    // Kill button dabane par pehle reason poochho, phir kill karo.
+    // Reason poll done hone par AI ko bheje gaye output me attach hota hai.
+    function askKillReason() {
+        const DLG_ID = 'termux-agent-kill-reason';
+        let old = document.getElementById(DLG_ID);
+        if (old) old.remove();
+
+        let overlay = document.createElement('div');
+        overlay.id = DLG_ID;
+        overlay.style.cssText = `
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.7);
+            z-index: 9999999;
+            display: flex;
+            align-items: flex-start;
+            justify-content: center;
+            font-family: monospace;
+            padding-top: 24px;
+        `;
+
+        let box = document.createElement('div');
+        box.style.cssText = `
+            background: #1e1e2e;
+            border: 1.5px solid #f38ba8;
+            border-radius: 10px;
+            padding: 18px 16px;
+            width: 94vw;
+            max-width: 460px;
+            box-sizing: border-box;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+            color: #cdd6f4;
+        `;
+
+        let title = document.createElement('div');
+        title.textContent = '🛑 Kill — kyu band karna hai?';
+        title.style.cssText = 'font-size:14px; font-weight:bold; margin-bottom:12px; color:#f38ba8;';
+
+        let input = document.createElement('input');
+        input.type = 'text';
+        input.placeholder = 'Reason (e.g. galat command, rehne do...)';
+        input.style.cssText = `
+            width: 100%;
+            box-sizing: border-box;
+            background: #181825;
+            border: 1px solid #555;
+            border-radius: 6px;
+            padding: 8px 12px;
+            font-size: 14px;
+            color: #cdd6f4;
+            outline: none;
+            margin-bottom: 14px;
+        `;
+
+        let btnRow = document.createElement('div');
+        btnRow.style.cssText = 'display:flex; gap:10px; justify-content:flex-end;';
+
+        let cancelBtn = document.createElement('button');
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.style.cssText = `
+            background: #313244;
+            color: #cdd6f4;
+            border: none;
+            border-radius: 6px;
+            padding: 7px 18px;
+            cursor: pointer;
+            font-size: 13px;
+        `;
+
+        let killBtn = document.createElement('button');
+        killBtn.textContent = '🛑 Kill';
+        killBtn.style.cssText = `
+            background: #f38ba8;
+            color: #11111b;
+            border: none;
+            border-radius: 6px;
+            padding: 7px 20px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: bold;
+        `;
+
+        function confirmKill() {
+            let reason = (input.value || '').trim();
+            overlay.remove();
+            pendingKillReason = reason || '(reason nahi bataya)';
+            killRunningCommand(true);
+        }
+
+        function cancelKill() {
+            overlay.remove();
+        }
+
+        killBtn.onclick = confirmKill;
+        cancelBtn.onclick = cancelKill;
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') confirmKill();
+            if (e.key === 'Escape') cancelKill();
+        });
+
+        btnRow.appendChild(cancelBtn);
+        btnRow.appendChild(killBtn);
+        box.appendChild(title);
+        box.appendChild(input);
+        box.appendChild(btnRow);
+        overlay.appendChild(box);
+        document.body.appendChild(overlay);
+        setTimeout(() => input.focus(), 50);
+    }
+
+    function killRunningCommand(alreadyConfirmed) {
+        // Agar reason abhi tak nahi poocha (input overlay ke Cancel se aaya hai),
+        // to pehle reason poochho. Confirm ke baad hi actual kill bhejenge.
+        if (!alreadyConfirmed) {
+            askKillReason();
+            return;
+        }
+
         // BUG FIX: input overlay bhi hata do — Kill ke baad stuck nahi rahega
         let inpOv = document.getElementById(OVERLAY_ID);
         if (inpOv) { inpOv.remove(); inputPending = false; }
@@ -381,7 +500,14 @@
                             // Input overlay bhi hata do agar khula hua hai
                             let inpOv = document.getElementById(OVERLAY_ID);
                             if (inpOv) inpOv.remove();
-                            sendToAI(data.final_output);
+
+                            let finalOut = data.final_output || '';
+                            // User ne kill kiya tha to uski reason AI ko batao
+                            if (pendingKillReason) {
+                                finalOut += '\n\n[User kill reason] ' + pendingKillReason;
+                                pendingKillReason = '';
+                            }
+                            sendToAI(finalOut);
                         }
                     } catch(e) {
                         console.error('❌ Poll response parse error:', e, '| Raw:', r.responseText);
@@ -794,6 +920,7 @@
     function runCommand(cmd) {
         isRunning    = true;
         inputPending = false;
+        pendingKillReason = '';
         hideTerminalOverlay();
         if (runTimeout) { clearTimeout(runTimeout); runTimeout = null; }
 
@@ -1095,6 +1222,40 @@
         return el && el.getAttribute(EXEC_ATTR) === '1';
     }
 
+    // ── Collapse executed code block (with manual expand toggle) ─────────────
+    function collapseCodeBlock(preEl) {
+        if (!preEl) return;
+        // ChatGPT/Gemini fallback me element <code> ho sakta hai — asli <pre> tak jao
+        if (preEl.tagName !== 'PRE') {
+            const up = preEl.closest('pre');
+            if (up) preEl = up;
+        }
+        if (preEl.dataset.termuxCollapsed === '1') return;
+        preEl.dataset.termuxCollapsed = '1';
+
+        // DeepSeek wraps code in .md-code-block (header + content + pre).
+        // Poora wrapper hide karo taaki header/content ka khali space na bache.
+        // Baaki sites (Claude/ChatGPT/Gemini) me sirf <pre> hide hota hai.
+        const block = preEl.closest('.md-code-block') || preEl;
+
+        block.style.display = 'none';
+
+        // Small toggle bar placed right where the block was
+        const bar = document.createElement('div');
+        bar.dataset.termuxToggle = '1';
+        bar.textContent = '▶ Code collapsed — click to expand';
+        bar.style.cssText = 'cursor:pointer;font-family:monospace;font-size:12px;color:#9aa0a6;background:#2a2a3a;border:1px solid #444;border-radius:6px;padding:6px 10px;margin:6px 0;user-select:none;';
+        bar.addEventListener('click', function () {
+            const hidden = block.style.display === 'none';
+            block.style.display = hidden ? '' : 'none';
+            bar.textContent = hidden
+                ? '▼ Code expanded — click to collapse'
+                : '▶ Code collapsed — click to expand';
+        });
+
+        block.parentNode.insertBefore(bar, block);
+    }
+
     // ── Main Loop ─────────────────────────────────────────────────────────────
     setInterval(() => {
         if (isRunning) return;
@@ -1201,6 +1362,7 @@
         }
 
         markExecuted(lastPre);
+        collapseCodeBlock(lastPre);
 
         stableCount  = 0;
         lastTextSeen = '';

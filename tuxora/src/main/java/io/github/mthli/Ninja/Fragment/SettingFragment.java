@@ -134,6 +134,12 @@ public class SettingFragment extends PreferenceFragment implements SharedPrefere
                 getActivity().startActivity(new Intent(getActivity(), io.github.mthli.Ninja.Activity.SystemPromptActivity.class));
             } else if (preference.getTitleRes() == R.string.setting_title_user_scripts) {
                 getActivity().startActivity(new Intent(getActivity(), io.github.mthli.Ninja.Activity.UserScriptActivity.class));
+            } else if ("agent_code".equals(preference.getKey())) {
+                try {
+                    getActivity().startActivity(new Intent(getActivity(), io.github.mthli.Ninja.Activity.AgentCodeActivity.class));
+                } catch (Exception e) {
+                    NinjaToast.show(getActivity(), "Agent code khul nahi raha");
+                }
             } else if (preference.getTitleRes() == R.string.setting_title_version) {
                 NinjaToast.show(getActivity(), R.string.toast_emoji);
             } else if (preference.getTitleRes() == R.string.setting_title_license) {

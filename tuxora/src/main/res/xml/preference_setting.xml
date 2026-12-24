@@ -168,9 +168,8 @@
 
     </PreferenceCategory>
 
-    <Preference android:title="Agent code" android:summary="Built-in agent ka code update karo">
-        <intent android:targetPackage="io.github.mthli.Ninja"
-                android:targetClass="io.github.mthli.Ninja.Activity.AgentCodeActivity"/>
-    </Preference>
+    <Preference android:key="agent_code"
+                android:title="Agent code"
+                android:summary="Built-in agent ka code update karo"/>
 
 </PreferenceScreen>
